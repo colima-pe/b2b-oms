@@ -1,0 +1,146 @@
+asyncapi: 3.0.0
+info:
+  title: Colima OMS - Order commands
+  version: 1.0.0
+  description: |
+    Request-reply over Kafka between b2b-bff and b2b-oms.
+
+    - The bff publishes a command with the headers kafka_replyTopic and kafka_correlationId;
+      oms answers on that topic.
+    - sourceId is a UUID made by the bff for one operation; a repeated sourceId is processed once
+      and answered with the original outcome.
+    - orderId (CRT.<country>.<number>) and confirmationId (CNF.<country>.<number>) are made by oms.
+    - Message key: sourceId when creating, orderId when confirming.
+    - oms ignores commands older than 30 seconds: the bff has already stopped waiting.
+    - A new order is PENDING, then CREATED once pim reserves the stock; it expires 15 minutes later.
+    - A confirmation is accepted only if the order is CREATED, occurredAt is before expiresAt
+      and amount and currency match. CONFIRMED, CANCELLED and REJECTED are final.
+    - An unpaid order is cancelled 30 seconds after expiresAt, so a confirmation sent in time
+      is not lost while it waits in the topic.
+    - Invalid or failing commands go to oms.order-commands.dlt and get no reply.
+defaultContentType: application/json
+servers:
+  local:
+    host: localhost:9092
+    protocol: kafka
+channels:
+  orderCommands:
+    address: oms.order-commands
+    messages:
+      createOrder: { $ref: '#/components/messages/CreateOrder' }
+      confirmOrder: { $ref: '#/components/messages/ConfirmOrder' }
+  orderReplies:
+    address: oms.order-replies
+    messages:
+      orderReply: { $ref: '#/components/messages/OrderReply' }
+operations:
+  receiveOrderCommands:
+    action: receive
+    channel: { $ref: '#/channels/orderCommands' }
+    reply:
+      channel: { $ref: '#/channels/orderReplies' }
+components:
+  messages:
+    CreateOrder:
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/CreateOrderCommand' }
+      examples:
+        - payload:
+            schemaVersion: 1
+            type: CREATE_ORDER
+            sourceId: 3f1c2a9e-5b7d-4c11-9a2e-1d0f6b8c4e21
+            occurredAt: '2026-12-04T15:00:00Z'
+            sender: b2b-bff
+            countryCode: PE
+            storeId: 1
+            siteId: 2
+            userId: 1
+            lines:
+              - { productId: 1, quantity: 10 }
+    ConfirmOrder:
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/ConfirmOrderCommand' }
+      examples:
+        - payload:
+            schemaVersion: 1
+            type: CONFIRM_ORDER
+            sourceId: 8a2d4c10-77e9-4f0b-b2d5-9c3a1e6f5b42
+            orderId: CRT.PE.00000069
+            occurredAt: '2026-12-04T15:05:00Z'
+            sender: b2b-bff
+            countryCode: PE
+            storeId: 1
+            siteId: 2
+            userId: 1
+            payment: { amount: 295.00, currency: PEN }
+    OrderReply:
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/OrderReply' }
+  schemas:
+    OrderId:
+      type: string
+      pattern: '^CRT\.[A-Z]{2}\.[0-9]{8}$'
+    ConfirmationId:
+      type: string
+      pattern: '^CNF\.[A-Z]{2}\.[0-9]{8}$'
+    Envelope:
+      type: object
+      required: [schemaVersion, type, sourceId, occurredAt, sender, countryCode, storeId, siteId, userId]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        type: { type: string }
+        sourceId: { type: string, format: uuid }
+        occurredAt: { type: string, format: date-time, description: When the bff accepted the request (UTC) }
+        sender: { type: string, const: b2b-bff }
+        countryCode: { type: string, enum: [PE, CO, AR, MX] }
+        storeId: { type: integer, format: int64, minimum: 1 }
+        siteId: { type: integer, format: int64, minimum: 1 }
+        userId: { type: integer, format: int64, minimum: 1 }
+    CreateOrderCommand:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [lines]
+          properties:
+            type: { const: CREATE_ORDER }
+            lines:
+              type: array
+              minItems: 1
+              maxItems: 100
+              description: One line per product. Prices are never sent; oms takes them from pim.
+              items:
+                type: object
+                required: [productId, quantity]
+                properties:
+                  productId: { type: integer, format: int64, minimum: 1 }
+                  quantity: { type: integer, minimum: 1 }
+    ConfirmOrderCommand:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [orderId, payment]
+          properties:
+            type: { const: CONFIRM_ORDER }
+            orderId: { $ref: '#/components/schemas/OrderId' }
+            payment:
+              type: object
+              required: [amount, currency]
+              properties:
+                amount: { type: number, multipleOf: 0.01, minimum: 0 }
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+    OrderReply:
+      type: object
+      required: [sourceId, type, orderId, confirmationId, result, reason, order]
+      properties:
+        sourceId: { type: string, format: uuid }
+        type: { type: string, enum: [CREATE_ORDER, CONFIRM_ORDER] }
+        orderId: { type: [string, 'null'] }
+        confirmationId: { type: [string, 'null'] }
+        result: { type: string, enum: [ACCEPTED, REJECTED] }
+        reason:
+          type: [string, 'null']
+          enum: [INSUFFICIENT_STOCK, BELOW_MIN_QUANTITY, PRODUCT_UNAVAILABLE, REPEATED_PRODUCT,
+                 PIM_UNAVAILABLE, ORDER_NOT_FOUND, ORDER_EXPIRED, AMOUNT_MISMATCH, INVALID_STATE, null]
+        order:
+          type: [object, 'null']
+          description: The order as returned by contracts/oms-orders.yaml

@@ -1,0 +1,8 @@
+target
+.git
+.idea
+.openidea
+keys
+.env
+.env.*
+*.pem

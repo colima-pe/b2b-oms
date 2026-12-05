@@ -1,0 +1,55 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: b2b-oms
+  profiles:
+    default: dev
+  mvc:
+    problemdetails:
+      enabled: true
+  config:
+    import: optional:file:../infra/.env[.properties]   # local only
+  datasource:
+    url: jdbc:postgresql://localhost:${DB_PORT:5432}/colima
+    username: oms
+    password: ${OMS_DB_PASSWORD}
+    hikari:
+      schema: oms
+  flyway:
+    default-schema: oms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: b2b-oms
+      auto-offset-reset: earliest
+
+oms:
+  topics:
+    order-commands: oms.order-commands
+  orders:
+    confirmation-window: 15m
+    command-ttl: 30s              # older commands are ignored: the bff stopped waiting
+    reservation-retry-after: 10s
+    maintenance-interval: 10s
+  keys:
+    bff: ${BFF_PUBLIC_KEY_LOCATION}
+  security:
+    audience: b2b-oms
+    max-token-lifetime: 2m
+    callers:
+      - issuer: b2b-bff
+        public-key: ${oms.keys.bff}
+        scopes: orders:read
+  tokens:
+    issuer: b2b-oms
+    lifetime: 2m
+    private-key: ${OMS_PRIVATE_KEY_LOCATION}
+  clients:
+    pim:
+      base-url: ${PIM_BASE_URL}
+      audience: b2b-pim
+      scope: stock:reserve
+      connect-timeout: 2s
+      read-timeout: 3s

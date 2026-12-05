@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: Colima OMS - Orders
+  version: 1.0.0
+  description: Internal query API consumed by b2b-bff with a service token.
+servers:
+  - url: http://localhost:8082/api/v1
+security:
+  - serviceToken: []
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      summary: Orders of a store, newest first
+      parameters:
+        - { name: storeId, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Order page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderPage' }
+        '400': { description: Invalid parameters }
+        '401': { description: Missing or invalid token }
+        '403': { description: The token lacks the required scope }
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      summary: One order of a store
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string, pattern: '^CRT\.[A-Z]{2}\.[0-9]{8}$' } }
+        - { name: storeId, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: Order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { description: Missing or invalid token }
+        '403': { description: The token lacks the required scope }
+        '404':
+          description: Not found for that store
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+components:
+  securitySchemes:
+    serviceToken: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+    OrderStatus:
+      type: string
+      description: CONFIRMED, CANCELLED and REJECTED are final
+      enum: [PENDING, CREATED, CONFIRMED, CANCELLED, REJECTED]
+    Order:
+      type: object
+      required: [orderId, sourceId, storeId, siteId, countryCode, status, currency, total, lines,
+                 createdAt, expiresAt, confirmedAt, cancelledAt, rejectionReason, confirmation]
+      properties:
+        orderId: { type: string }
+        sourceId: { type: string, format: uuid }
+        storeId: { type: integer, format: int64 }
+        siteId: { type: integer, format: int64 }
+        countryCode: { type: string }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        currency: { type: string }
+        total: { type: number, nullable: true, description: Known once the stock is reserved }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/OrderLine' }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        confirmedAt: { type: string, format: date-time, nullable: true }
+        cancelledAt: { type: string, format: date-time, nullable: true }
+        rejectionReason:
+          type: string
+          nullable: true
+          enum: [INSUFFICIENT_STOCK, BELOW_MIN_QUANTITY, PRODUCT_UNAVAILABLE, INVALID_STATE, PIM_UNAVAILABLE]
+        confirmation:
+          type: object
+          nullable: true
+          description: Result of the latest confirmation attempt
+          required: [confirmationId, result, reason]
+          properties:
+            confirmationId: { type: string }
+            result: { type: string, enum: [ACCEPTED, REJECTED] }
+            reason: { type: string, nullable: true, enum: [ORDER_EXPIRED, AMOUNT_MISMATCH, INVALID_STATE] }
+    OrderLine:
+      type: object
+      required: [productId, sku, name, quantity, unitPrice, lineTotal]
+      properties:
+        productId: { type: integer, format: int64 }
+        sku: { type: string, nullable: true }
+        name: { type: string, nullable: true }
+        quantity: { type: integer, minimum: 1 }
+        unitPrice: { type: number, nullable: true, description: Frozen when the stock is reserved }
+        lineTotal: { type: number, nullable: true }
+    OrderPage:
+      type: object
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Order' }
+        page: { type: integer }
+        size: { type: integer }
+        totalItems: { type: integer, format: int64 }
+        totalPages: { type: integer }
