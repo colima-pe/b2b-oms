@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: Colima Auth - Service tokens
+  version: 1.0.0
+  description: |
+    OAuth 2.0 client credentials. A service asks for a token for one target (audience) and uses it as
+    "Authorization: Bearer <access_token>". The target verifies it with the keys of /.well-known/jwks.json.
+servers:
+  - url: http://localhost:8083
+paths:
+  /oauth/token:
+    post:
+      operationId: issueToken
+      summary: Token for a service to call another
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/TokenRequest' }
+            example:
+              grant_type: client_credentials
+              client_id: b2b-bff
+              client_secret: change-me
+              audience: b2b-oms
+              scope: orders:read
+      responses:
+        '200':
+          description: Access token (never cached)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '400':
+          description: invalid_request, unsupported_grant_type, invalid_target or invalid_scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+        '401':
+          description: invalid_client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+  /.well-known/jwks.json:
+    get:
+      operationId: getKeys
+      summary: Public keys that verify the tokens
+      responses:
+        '200':
+          description: Key set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeySet' }
+components:
+  schemas:
+    TokenRequest:
+      type: object
+      required: [grant_type, client_id, client_secret, audience, scope]
+      properties:
+        grant_type: { type: string, enum: [client_credentials] }
+        client_id: { type: string }
+        client_secret: { type: string, format: password }
+        audience: { type: string, description: Only service that will accept the token }
+        scope: { type: string, description: Space separated permissions }
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      additionalProperties: false
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: Seconds }
+        scope: { type: string }
+    OAuthError:
+      type: object
+      required: [error, error_description]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, unsupported_grant_type, invalid_client, invalid_target, invalid_scope]
+        error_description: { type: string }
+    KeySet:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kty, kid, use, alg, n, e]
+            properties:
+              kty: { type: string }
+              kid: { type: string }
+              use: { type: string }
+              alg: { type: string }
+              n: { type: string }
+              e: { type: string }

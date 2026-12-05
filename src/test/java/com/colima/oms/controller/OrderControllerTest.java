@@ -1,15 +1,10 @@
 package com.colima.oms.controller;
 
+import com.colima.oms.TestAuth;
 import com.colima.oms.TestEnvironment;
 import com.colima.oms.TestcontainersConfiguration;
 import com.colima.oms.model.CreateOrderCommand;
 import com.colima.oms.repository.OrderRepository;
-import com.nimbusds.jose.JOSEException;
-import com.nimbusds.jose.JWSAlgorithm;
-import com.nimbusds.jose.JWSHeader;
-import com.nimbusds.jose.crypto.RSASSASigner;
-import com.nimbusds.jwt.JWTClaimsSet;
-import com.nimbusds.jwt.SignedJWT;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,7 +16,6 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Tag("component")
-@Import({TestcontainersConfiguration.class, TestEnvironment.class})
+@Import({TestcontainersConfiguration.class, TestEnvironment.class, TestAuth.class})
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
@@ -79,15 +73,6 @@ class OrderControllerTest {
     }
 
     private ResultActions call(String url) throws Exception {
-        return mvc.perform(get(url).header("Authorization", "Bearer " + bffToken()));
-    }
-
-    private static String bffToken() throws JOSEException {
-        Instant now = Instant.now();
-        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), new JWTClaimsSet.Builder()
-                .issuer("b2b-bff").audience("b2b-oms").claim("scope", "orders:read")
-                .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(120))).build());
-        jwt.sign(new RSASSASigner(TestEnvironment.BFF_KEYS.getPrivate()));
-        return jwt.serialize();
+        return mvc.perform(get(url).header("Authorization", "Bearer " + TestAuth.bffToken()));
     }
 }

@@ -1,5 +1,6 @@
 package com.colima.oms.repository;
 
+import com.colima.oms.TestAuth;
 import com.colima.oms.TestEnvironment;
 import com.colima.oms.TestcontainersConfiguration;
 import com.colima.oms.model.CreateOrderCommand;
@@ -21,7 +22,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Tag("component")
-@Import({TestcontainersConfiguration.class, TestEnvironment.class})
+@Import({TestcontainersConfiguration.class, TestEnvironment.class, TestAuth.class})
 @SpringBootTest
 @Transactional
 class OrderRepositoryTest {

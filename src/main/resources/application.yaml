@@ -33,23 +33,24 @@ oms:
     command-ttl: 30s              # older commands are ignored: the bff stopped waiting
     reservation-retry-after: 10s
     maintenance-interval: 10s
-  keys:
-    bff: ${BFF_PUBLIC_KEY_LOCATION}
   security:
     audience: b2b-oms
+    issuer: b2b-auth
+    jwks-uri: ${AUTH_BASE_URL}/.well-known/jwks.json
     max-token-lifetime: 2m
     callers:
-      - issuer: b2b-bff
-        public-key: ${oms.keys.bff}
+      - client: b2b-bff
         scopes: orders:read
-  tokens:
-    issuer: b2b-oms
-    lifetime: 2m
-    private-key: ${OMS_PRIVATE_KEY_LOCATION}
   clients:
+    auth:
+      base-url: ${AUTH_BASE_URL}
+      client-id: b2b-oms
+      client-secret: ${B2B_OMS_CLIENT_SECRET}
+      connect-timeout: 2s
+      read-timeout: 3s
     pim:
       base-url: ${PIM_BASE_URL}
-      audience: b2b-pim
-      scope: stock:reserve
+      audience: ${PIM_AUDIENCE:b2b-pim}
+      scope: ${PIM_SCOPE:stock:reserve}
       connect-timeout: 2s
       read-timeout: 3s
