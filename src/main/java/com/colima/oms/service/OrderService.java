@@ -1,6 +1,7 @@
 package com.colima.oms.service;
 
 import com.colima.oms.exception.OrderNotFoundException;
+import com.colima.oms.model.CancelOrderCommand;
 import com.colima.oms.model.ConfirmOrderCommand;
 import com.colima.oms.model.Confirmation;
 import com.colima.oms.model.CreateOrderCommand;
@@ -8,6 +9,7 @@ import com.colima.oms.model.Order;
 import com.colima.oms.model.OrderPage;
 import com.colima.oms.model.OrderReply;
 import com.colima.oms.model.ProcessedMessage;
+import com.colima.oms.model.enums.CancellationReason;
 import com.colima.oms.model.enums.Country;
 import com.colima.oms.model.enums.OrderStatus;
 import com.colima.oms.model.enums.Result;
@@ -26,6 +28,7 @@ public class OrderService {
 
     private static final String CREATE = "CREATE_ORDER";
     private static final String CONFIRM = "CONFIRM_ORDER";
+    private static final String CANCEL = "CANCEL_ORDER";
 
     private final OrderRepository orders;
     private final StockService stock;
@@ -87,6 +90,23 @@ public class OrderService {
                 decided.result(), decided.reason(), orders.find(command.orderId()).orElseThrow()));
     }
 
+    public Optional<OrderReply> cancel(CancelOrderCommand command) {
+        Optional<ProcessedMessage> previous = orders.findProcessed(command.sourceId());
+        if (previous.isPresent()) {
+            return Optional.of(replay(previous.get(), CANCEL, command.storeId()));
+        }
+        if (isStale(command.occurredAt())) {
+            return Optional.empty();
+        }
+        Optional<Confirmation> outcome = transaction.execute(status -> annul(command));
+        if (outcome.isEmpty()) {
+            return Optional.of(rejected(command.sourceId(), CANCEL, command.orderId(), "ORDER_NOT_FOUND", null));
+        }
+        stock.settle(command.orderId());
+        return Optional.of(new OrderReply(command.sourceId(), CANCEL, command.orderId(), null,
+                outcome.get().result(), outcome.get().reason(), orders.find(command.orderId()).orElseThrow()));
+    }
+
     public Order get(String orderId, long storeId) {
         return orders.find(orderId)
                 .filter(order -> order.storeId() == storeId)
@@ -96,6 +116,27 @@ public class OrderService {
     public OrderPage list(long storeId, int page, int size) {
         return OrderPage.of(orders.findByStore(storeId, size, (long) page * size), page, size,
                 orders.countByStore(storeId));
+    }
+
+    // Only a CREATED order holds stock to give back; cancelling twice is not an error
+    private Optional<Confirmation> annul(CancelOrderCommand command) {
+        Optional<Order> found = orders.lock(command.orderId())
+                .filter(order -> order.storeId() == command.storeId());
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        Order order = found.get();
+        if (order.status() == OrderStatus.CREATED) {
+            CancellationReason cause = command.occurredAt().isBefore(order.expiresAt())
+                    ? CancellationReason.REQUESTED : CancellationReason.EXPIRED;
+            orders.markCancelled(order.orderId(), clock.instant(), cause);
+        }
+        boolean allowed = order.status() == OrderStatus.CREATED || order.status() == OrderStatus.CANCELLED;
+        Confirmation outcome = new Confirmation(null,
+                allowed ? Result.ACCEPTED : Result.REJECTED, allowed ? null : "INVALID_STATE");
+        orders.insertProcessed(new ProcessedMessage(
+                command.sourceId(), CANCEL, command.storeId(), order.orderId(), outcome));
+        return Optional.of(outcome);
     }
 
     private Optional<Confirmation> decide(ConfirmOrderCommand command) {
@@ -111,7 +152,7 @@ public class OrderService {
         if (reason == null) {
             orders.markConfirmed(order.orderId(), clock.instant());
         } else if ("ORDER_EXPIRED".equals(reason)) {
-            orders.markCancelled(order.orderId(), clock.instant());
+            orders.markCancelled(order.orderId(), clock.instant(), CancellationReason.EXPIRED);
         }
         // A confirmed order keeps the confirmation that closed it
         if (order.status() != OrderStatus.CONFIRMED) {
@@ -124,7 +165,7 @@ public class OrderService {
 
     private static String rejectionReason(Order order, ConfirmOrderCommand command) {
         if (order.status() == OrderStatus.CANCELLED) {
-            return "ORDER_EXPIRED";
+            return order.cancellationReason() == CancellationReason.REQUESTED ? "INVALID_STATE" : "ORDER_EXPIRED";
         }
         if (order.status() != OrderStatus.CREATED) {
             return "INVALID_STATE";

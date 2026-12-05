@@ -6,6 +6,7 @@ import com.colima.oms.model.Order;
 import com.colima.oms.model.OrderLine;
 import com.colima.oms.model.ProcessedMessage;
 import com.colima.oms.model.Reservation;
+import com.colima.oms.model.enums.CancellationReason;
 import com.colima.oms.model.enums.OrderStatus;
 import com.colima.oms.model.enums.Result;
 import com.colima.oms.model.enums.StockAction;
@@ -26,7 +27,7 @@ public class OrderRepository {
 
     private static final String SELECT_ORDER = """
             SELECT order_id, source_id, store_id, site_id, country_code, status, currency, total, created_at,
-                   expires_at, confirmed_at, cancelled_at, rejection_reason,
+                   expires_at, confirmed_at, cancelled_at, cancellation_reason, rejection_reason,
                    confirmation_id, confirmation_result, confirmation_reason
             FROM customer_order
             """;
@@ -152,12 +153,13 @@ public class OrderRepository {
                 .update();
     }
 
-    public void markCancelled(String orderId, Instant now) {
+    public void markCancelled(String orderId, Instant now, CancellationReason reason) {
         jdbc.sql("""
-                        UPDATE customer_order SET status = 'CANCELLED', cancelled_at = ?, stock_action = 'RELEASE'
+                        UPDATE customer_order SET status = 'CANCELLED', cancelled_at = ?, cancellation_reason = ?,
+                            stock_action = 'RELEASE'
                         WHERE order_id = ? AND status = 'CREATED'
                         """)
-                .params(Timestamp.from(now), orderId)
+                .params(Timestamp.from(now), reason.name(), orderId)
                 .update();
     }
 
@@ -172,7 +174,8 @@ public class OrderRepository {
 
     public int cancelExpired(Instant now) {
         return jdbc.sql("""
-                        UPDATE customer_order SET status = 'CANCELLED', cancelled_at = :now, stock_action = 'RELEASE'
+                        UPDATE customer_order SET status = 'CANCELLED', cancelled_at = :now, cancellation_reason = 'EXPIRED',
+                            stock_action = 'RELEASE'
                         WHERE status = 'CREATED' AND expires_at <= :now
                         """)
                 .param("now", Timestamp.from(now))
@@ -234,13 +237,18 @@ public class OrderRepository {
                 rs.getLong("site_id"), rs.getString("country_code"), OrderStatus.valueOf(rs.getString("status")),
                 rs.getString("currency"), rs.getBigDecimal("total"), findLines(orderId),
                 instant(rs, "created_at"), instant(rs, "expires_at"), instant(rs, "confirmed_at"),
-                instant(rs, "cancelled_at"), rs.getString("rejection_reason"),
+                instant(rs, "cancelled_at"), cancellationReason(rs), rs.getString("rejection_reason"),
                 toConfirmation(rs, "confirmation_id", "confirmation_result", "confirmation_reason"));
     }
 
     private static Confirmation toConfirmation(ResultSet rs, String id, String result, String reason) throws SQLException {
-        String value = rs.getString(id);
-        return value == null ? null : new Confirmation(value, Result.valueOf(rs.getString(result)), rs.getString(reason));
+        String value = rs.getString(result);
+        return value == null ? null : new Confirmation(rs.getString(id), Result.valueOf(value), rs.getString(reason));
+    }
+
+    private static CancellationReason cancellationReason(ResultSet rs) throws SQLException {
+        String value = rs.getString("cancellation_reason");
+        return value == null ? null : CancellationReason.valueOf(value);
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

@@ -1,6 +1,7 @@
 package com.colima.oms.consumer;
 
 import com.colima.oms.exception.InvalidCommandException;
+import com.colima.oms.model.CancelOrderCommand;
 import com.colima.oms.model.ConfirmOrderCommand;
 import com.colima.oms.model.CreateOrderCommand;
 import com.colima.oms.model.OrderReply;
@@ -42,6 +43,7 @@ class OrderCommandConsumer {
             return switch (type) {
                 case "CREATE_ORDER" -> orders.create(valid(json.readValue(payload, CreateOrderCommand.class)));
                 case "CONFIRM_ORDER" -> orders.confirm(valid(json.readValue(payload, ConfirmOrderCommand.class)));
+                case "CANCEL_ORDER" -> orders.cancel(valid(json.readValue(payload, CancelOrderCommand.class)));
                 default -> throw new InvalidCommandException("Unknown command type: " + type);
             };
         } catch (JacksonException e) {

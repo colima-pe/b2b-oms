@@ -1,5 +1,6 @@
 package com.colima.oms.model;
 
+import com.colima.oms.model.enums.CancellationReason;
 import com.colima.oms.model.enums.OrderStatus;
 
 import java.math.BigDecimal;
@@ -21,6 +22,7 @@ public record Order(
         Instant expiresAt,
         Instant confirmedAt,
         Instant cancelledAt,
+        CancellationReason cancellationReason,
         String rejectionReason,
         Confirmation confirmation) {
 }
