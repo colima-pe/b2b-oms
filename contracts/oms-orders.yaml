@@ -65,7 +65,7 @@ components:
     Order:
       type: object
       required: [orderId, sourceId, storeId, siteId, countryCode, status, currency, total, lines,
-                 createdAt, expiresAt, confirmedAt, cancelledAt, rejectionReason, confirmation]
+                 createdAt, expiresAt, confirmedAt, cancelledAt, cancellationReason, rejectionReason, confirmation]
       properties:
         orderId: { type: string }
         sourceId: { type: string, format: uuid }
@@ -82,6 +82,7 @@ components:
         expiresAt: { type: string, format: date-time, nullable: true }
         confirmedAt: { type: string, format: date-time, nullable: true }
         cancelledAt: { type: string, format: date-time, nullable: true }
+        cancellationReason: { type: string, nullable: true, enum: [REQUESTED, EXPIRED, null] }
         rejectionReason:
           type: string
           nullable: true

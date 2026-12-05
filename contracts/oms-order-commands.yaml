@@ -10,11 +10,13 @@ info:
     - sourceId is a UUID made by the bff for one operation; a repeated sourceId is processed once
       and answered with the original outcome.
     - orderId (CRT.<country>.<number>) and confirmationId (CNF.<country>.<number>) are made by oms.
-    - Message key: sourceId when creating, orderId when confirming.
+    - Message key: sourceId when creating, orderId when confirming or cancelling.
     - oms ignores commands older than 30 seconds: the bff has already stopped waiting.
     - A new order is PENDING, then CREATED once pim reserves the stock; it expires 15 minutes later.
     - A confirmation is accepted only if the order is CREATED, occurredAt is before expiresAt
       and amount and currency match. CONFIRMED, CANCELLED and REJECTED are final.
+    - A store may cancel a CREATED order, which releases the stock. Cancelling a CANCELLED order is accepted;
+      any other status answers INVALID_STATE.
     - An unpaid order is cancelled 30 seconds after expiresAt, so a confirmation sent in time
       is not lost while it waits in the topic.
     - Invalid or failing commands go to oms.order-commands.dlt and get no reply.
@@ -29,6 +31,7 @@ channels:
     messages:
       createOrder: { $ref: '#/components/messages/CreateOrder' }
       confirmOrder: { $ref: '#/components/messages/ConfirmOrder' }
+      cancelOrder: { $ref: '#/components/messages/CancelOrder' }
   orderReplies:
     address: oms.order-replies
     messages:
@@ -73,6 +76,21 @@ components:
             siteId: 2
             userId: 1
             payment: { amount: 295.00, currency: PEN }
+    CancelOrder:
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/CancelOrderCommand' }
+      examples:
+        - payload:
+            schemaVersion: 1
+            type: CANCEL_ORDER
+            sourceId: 5d9e0b73-1a46-4c8f-8e21-7b3f0a6c9d18
+            orderId: CRT.PE.00000069
+            occurredAt: '2026-12-04T15:06:00Z'
+            sender: b2b-bff
+            countryCode: PE
+            storeId: 1
+            siteId: 2
+            userId: 1
     OrderReply:
       contentType: application/json
       payload: { $ref: '#/components/schemas/OrderReply' }
@@ -128,12 +146,20 @@ components:
               properties:
                 amount: { type: number, multipleOf: 0.01, minimum: 0 }
                 currency: { type: string, pattern: '^[A-Z]{3}$' }
+    CancelOrderCommand:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [orderId]
+          properties:
+            type: { const: CANCEL_ORDER }
+            orderId: { $ref: '#/components/schemas/OrderId' }
     OrderReply:
       type: object
       required: [sourceId, type, orderId, confirmationId, result, reason, order]
       properties:
         sourceId: { type: string, format: uuid }
-        type: { type: string, enum: [CREATE_ORDER, CONFIRM_ORDER] }
+        type: { type: string, enum: [CREATE_ORDER, CONFIRM_ORDER, CANCEL_ORDER] }
         orderId: { type: [string, 'null'] }
         confirmationId: { type: [string, 'null'] }
         result: { type: string, enum: [ACCEPTED, REJECTED] }

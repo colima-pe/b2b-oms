@@ -34,6 +34,8 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.noContent;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -109,6 +111,23 @@ class OrderCommandConsumerTest {
     }
 
     @Test
+    void cancelsAnOrderAndReleasesItsStock() throws Exception {
+        PIM.stubFor(delete(anyUrl()).willReturn(noContent()));
+        String orderId = send(create(UUID.randomUUID())).path("orderId").asString();
+        String cancel = cancel(orderId);
+
+        JsonNode cancelled = send(cancel);
+
+        assertThat(cancelled.path("result").asString()).isEqualTo("ACCEPTED");
+        assertThat(cancelled.path("order").path("status").asString()).isEqualTo("CANCELLED");
+        assertThat(cancelled.path("order").path("cancellationReason").asString()).isEqualTo("REQUESTED");
+        // A retry gets the same answer without releasing again
+        assertThat(send(cancel).path("result").asString()).isEqualTo("ACCEPTED");
+        PIM.verify(1, deleteRequestedFor(anyUrl()));
+        assertThat(send(confirm(orderId, "295.00")).path("reason").asString()).isEqualTo("INVALID_STATE");
+    }
+
+    @Test
     void answersARejectionWhenThereIsNoStock() throws Exception {
         PIM.stubFor(put(anyUrl()).willReturn(TestPim.rejected("INSUFFICIENT_STOCK")));
 
@@ -142,8 +161,11 @@ class OrderCommandConsumerTest {
     // Every command sent and every reply received must honor the contract
     private JsonNode send(String command) throws Exception {
         String type = json.readTree(command).path("type").asString();
-        TestContracts.assertMatchesCommandContract(
-                "CREATE_ORDER".equals(type) ? "CreateOrderCommand" : "ConfirmOrderCommand", command);
+        TestContracts.assertMatchesCommandContract(switch (type) {
+            case "CREATE_ORDER" -> "CreateOrderCommand";
+            case "CANCEL_ORDER" -> "CancelOrderCommand";
+            default -> "ConfirmOrderCommand";
+        }, command);
         ProducerRecord<Object, Object> record = new ProducerRecord<>("oms.order-commands", command);
         record.headers().add("kafka_replyTopic", "oms.order-replies".getBytes());
         Object reply = bff.sendAndReceive(record, Duration.ofSeconds(30)).get(40, TimeUnit.SECONDS).value();
@@ -158,6 +180,10 @@ class OrderCommandConsumerTest {
     private static String confirm(String orderId, String amount) {
         return envelope("CONFIRM_ORDER", UUID.randomUUID(),
                 "\"orderId\":\"%s\",\"payment\":{\"amount\":%s,\"currency\":\"PEN\"}".formatted(orderId, amount));
+    }
+
+    private static String cancel(String orderId) {
+        return envelope("CANCEL_ORDER", UUID.randomUUID(), "\"orderId\":\"%s\"".formatted(orderId));
     }
 
     private static String envelope(String type, UUID sourceId, String rest) {

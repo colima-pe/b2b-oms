@@ -2,11 +2,13 @@ package com.colima.oms.service;
 
 import com.colima.oms.TestOrders;
 import com.colima.oms.exception.OrderNotFoundException;
+import com.colima.oms.model.CancelOrderCommand;
 import com.colima.oms.model.ConfirmOrderCommand;
 import com.colima.oms.model.Confirmation;
 import com.colima.oms.model.CreateOrderCommand;
 import com.colima.oms.model.OrderReply;
 import com.colima.oms.model.ProcessedMessage;
+import com.colima.oms.model.enums.CancellationReason;
 import com.colima.oms.model.enums.OrderStatus;
 import com.colima.oms.model.enums.Result;
 import com.colima.oms.repository.OrderRepository;
@@ -30,6 +32,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 class OrderServiceTest {
 
@@ -102,7 +105,7 @@ class OrderServiceTest {
         OrderReply reply = service.confirm(confirm(TestOrders.NOW, amount)).orElseThrow();
 
         assertThat(reply.reason()).isEqualTo(reason);
-        then(orders).should(reason == null ? org.mockito.Mockito.times(1) : never()).markConfirmed(TestOrders.ID, TestOrders.NOW);
+        then(orders).should(reason == null ? times(1) : never()).markConfirmed(TestOrders.ID, TestOrders.NOW);
     }
 
     // A late payment cancels the order even before the task runs
@@ -116,7 +119,52 @@ class OrderServiceTest {
         OrderReply reply = service.confirm(confirm(TestOrders.NOW, "295.00")).orElseThrow();
 
         assertThat(reply.reason()).isEqualTo("ORDER_EXPIRED");
-        then(orders).should().markCancelled(TestOrders.ID, TestOrders.NOW);
+        then(orders).should().markCancelled(TestOrders.ID, TestOrders.NOW, CancellationReason.EXPIRED);
+    }
+
+    // Only a CREATED order is cancelled, and repeating it on a CANCELLED one is fine
+    @ParameterizedTest
+    @CsvSource(value = {
+            "CREATED, ACCEPTED, null, 1",
+            "CANCELLED, ACCEPTED, null, 0",
+            "PENDING, REJECTED, INVALID_STATE, 0",
+            "CONFIRMED, REJECTED, INVALID_STATE, 0"}, nullValues = "null")
+    void decidesTheCancellation(OrderStatus status, Result result, String reason, int changes) {
+        given(orders.lock(TestOrders.ID)).willReturn(Optional.of(TestOrders.order(status)));
+        given(orders.find(TestOrders.ID)).willReturn(Optional.of(TestOrders.order(status)));
+
+        OrderReply reply = service.cancel(cancel(TestOrders.NOW, 1)).orElseThrow();
+
+        assertThat(reply.result()).isEqualTo(result);
+        assertThat(reply.reason()).isEqualTo(reason);
+        assertThat(reply.confirmationId()).isNull();
+        then(orders).should(times(changes)).markCancelled(TestOrders.ID, TestOrders.NOW, CancellationReason.REQUESTED);
+    }
+
+    // A cancel that arrives after the deadline counts as expiry
+    @Test
+    void recordsExpiryWhenCancelledTooLate() {
+        var expired = TestOrders.order(OrderStatus.CREATED, TestOrders.NOW.minusSeconds(1000), TestOrders.NOW);
+        given(orders.lock(TestOrders.ID)).willReturn(Optional.of(expired));
+        given(orders.find(TestOrders.ID)).willReturn(Optional.of(expired));
+
+        service.cancel(cancel(TestOrders.NOW, 1));
+
+        then(orders).should().markCancelled(TestOrders.ID, TestOrders.NOW, CancellationReason.EXPIRED);
+    }
+
+    // Stale and foreign cancellations change nothing
+    @Test
+    void ignoresStaleOrForeignCancellations() {
+        given(orders.lock(TestOrders.ID)).willReturn(Optional.of(TestOrders.order(OrderStatus.CREATED)));
+
+        Optional<OrderReply> stale = service.cancel(cancel(TestOrders.NOW.minusSeconds(31), 1));
+        OrderReply foreign = service.cancel(cancel(TestOrders.NOW, 99)).orElseThrow();
+
+        assertThat(stale).isEmpty();
+        assertThat(foreign.reason()).isEqualTo("ORDER_NOT_FOUND");
+        then(orders).should(never()).markCancelled(any(), any(), any());
+        then(stock).shouldHaveNoInteractions();
     }
 
     // Another store cannot confirm nor read the order
@@ -133,6 +181,10 @@ class OrderServiceTest {
     private static CreateOrderCommand create(Instant occurredAt, int copies) {
         return new CreateOrderCommand(1, "CREATE_ORDER", SOURCE, occurredAt, "b2b-bff", "PE", 1, 2, 1,
                 java.util.Collections.nCopies(copies, new CreateOrderCommand.Line(1, 10)));
+    }
+
+    private static CancelOrderCommand cancel(Instant occurredAt, long storeId) {
+        return new CancelOrderCommand(1, "CANCEL_ORDER", SOURCE, TestOrders.ID, occurredAt, "b2b-bff", "PE", storeId, 2, 1);
     }
 
     private static ConfirmOrderCommand confirm(Instant occurredAt, String amount) {

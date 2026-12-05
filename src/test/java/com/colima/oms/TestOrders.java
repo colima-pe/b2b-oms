@@ -29,6 +29,6 @@ public final class TestOrders {
     public static Order order(OrderStatus status, Instant createdAt, Instant expiresAt) {
         return new Order(ID, UUID.randomUUID(), 1, 2, "PE", status, "PEN", new BigDecimal("295.00"),
                 List.of(new OrderLine(1, "CEM-001", "Cemento", 10, new BigDecimal("29.50"), new BigDecimal("295.00"))),
-                createdAt, expiresAt, null, null, null, null);
+                createdAt, expiresAt, null, null, null, null, null);
     }
 }

@@ -5,6 +5,7 @@ import com.colima.oms.TestEnvironment;
 import com.colima.oms.TestcontainersConfiguration;
 import com.colima.oms.model.CreateOrderCommand;
 import com.colima.oms.model.Reservation;
+import com.colima.oms.model.enums.CancellationReason;
 import com.colima.oms.model.enums.OrderStatus;
 import com.colima.oms.model.enums.StockAction;
 import org.junit.jupiter.api.Tag;
@@ -52,6 +53,20 @@ class OrderRepositoryTest {
         assertThat(orders.findWithStockAction()).contains(expired).doesNotContain(alive);
         orders.clearStockAction(expired);
         assertThat(orders.findStockAction(expired)).isEmpty();
+    }
+
+    @Test
+    void keepsWhyAnOrderWasCancelled() {
+        Instant now = Instant.now();
+        String requested = created(now.plusSeconds(600));
+        String expired = created(now.minusSeconds(1));
+
+        orders.markCancelled(requested, now, CancellationReason.REQUESTED);
+        orders.cancelExpired(now);
+
+        assertThat(orders.find(requested).orElseThrow().cancellationReason()).isEqualTo(CancellationReason.REQUESTED);
+        assertThat(orders.find(expired).orElseThrow().cancellationReason()).isEqualTo(CancellationReason.EXPIRED);
+        assertThat(orders.findStockAction(requested)).contains(StockAction.RELEASE);
     }
 
     @Test
