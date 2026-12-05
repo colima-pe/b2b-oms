@@ -1,6 +1,7 @@
 package com.colima.oms.consumer;
 
 import com.colima.oms.TestContracts;
+import com.colima.oms.TestAuth;
 import com.colima.oms.TestEnvironment;
 import com.colima.oms.TestPim;
 import com.colima.oms.TestcontainersConfiguration;
@@ -42,7 +43,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Tag("component")
-@Import({TestcontainersConfiguration.class, TestEnvironment.class})
+@Import({TestcontainersConfiguration.class, TestEnvironment.class, TestAuth.class})
 @SpringBootTest
 class OrderCommandConsumerTest {
 

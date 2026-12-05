@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Tag("component")
-@Import({TestcontainersConfiguration.class, TestEnvironment.class})
+@Import({TestcontainersConfiguration.class, TestEnvironment.class, TestAuth.class})
 @SpringBootTest
 class OmsApplicationTest {
 

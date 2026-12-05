@@ -1,37 +1,30 @@
 package com.colima.oms.config;
 
-import com.nimbusds.jwt.JWTParser;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.converter.RsaKeyConverters;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
-import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.client.RestTemplate;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
-import java.security.interfaces.RSAPublicKey;
-import java.text.ParseException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -46,7 +39,7 @@ class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http, ServiceSecurityProperties properties) throws Exception {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> authorities(jwt, properties));
-        converter.setPrincipalClaimName("iss");
+        converter.setPrincipalClaimName("sub");
         return http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -60,24 +53,17 @@ class SecurityConfig {
                 .build();
     }
 
-    // Each caller is verified with its own public key
+    // Only b2b-auth signs tokens; its public keys come from its JWKS endpoint
     @Bean
     JwtDecoder jwtDecoder(ServiceSecurityProperties properties) {
-        Map<String, JwtDecoder> decoders = properties.callers().stream().collect(Collectors.toMap(
-                ServiceSecurityProperties.Caller::issuer, caller -> decoderFor(caller, properties)));
-        return token -> {
-            JwtDecoder decoder = decoders.get(unverifiedIssuer(token));
-            if (decoder == null) {
-                throw new BadJwtException("Unknown issuer");
-            }
-            return decoder.decode(token);
-        };
-    }
-
-    private static JwtDecoder decoderFor(ServiceSecurityProperties.Caller caller, ServiceSecurityProperties properties) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(readKey(caller)).build();
+        SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
+        requests.setConnectTimeout(Duration.ofSeconds(2));
+        requests.setReadTimeout(Duration.ofSeconds(3));
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(properties.jwksUri())
+                .restOperations(new RestTemplate(requests))
+                .build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer(caller.issuer()),
+                JwtValidators.createDefaultWithIssuer(properties.issuer()),
                 claims(jwt -> jwt.getAudience() != null && jwt.getAudience().contains(properties.audience()), "audience"),
                 claims(jwt -> shortLived(jwt, properties.maxTokenLifetime()), "lifetime")));
         return decoder;
@@ -96,9 +82,9 @@ class SecurityConfig {
 
     // A caller only gets the scopes configured for it
     private static Collection<GrantedAuthority> authorities(Jwt jwt, ServiceSecurityProperties properties) {
-        String issuer = jwt.getClaimAsString("iss");
+        String client = jwt.getSubject();
         Set<String> allowed = properties.callers().stream()
-                .filter(caller -> caller.issuer().equals(issuer))
+                .filter(caller -> caller.client().equals(client))
                 .flatMap(caller -> caller.scopes().stream())
                 .collect(Collectors.toSet());
         String requested = jwt.getClaimAsString("scope");
@@ -107,22 +93,5 @@ class SecurityConfig {
                 .filter(allowed::contains)
                 .<GrantedAuthority>map(scope -> new SimpleGrantedAuthority("SCOPE_" + scope))
                 .toList();
-    }
-
-    private static String unverifiedIssuer(String token) {
-        try {
-            String issuer = JWTParser.parse(token).getJWTClaimsSet().getIssuer();
-            return issuer == null ? "" : issuer;
-        } catch (ParseException e) {
-            throw new BadJwtException("Malformed token", e);
-        }
-    }
-
-    private static RSAPublicKey readKey(ServiceSecurityProperties.Caller caller) {
-        try (InputStream input = caller.publicKey().getInputStream()) {
-            return RsaKeyConverters.x509().convert(input);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot read the public key of " + caller.issuer(), e);
-        }
     }
 }
