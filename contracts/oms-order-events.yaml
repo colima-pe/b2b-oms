@@ -1,0 +1,61 @@
+asyncapi: 3.0.0
+info:
+  title: Colima OMS - Order events
+  version: 1.0.0
+  description: |
+    Facts about orders, published by b2b-oms and consumed by b2b-cct.
+
+    - Every change of status is saved with its event in the same transaction (outbox) and published afterwards.
+    - Delivery is at least once: consumers ignore a repeated eventId.
+    - Message key: orderId, so the events of one order arrive in order.
+    - total is null when the order was rejected before reserving stock.
+    - reason is REQUESTED or EXPIRED when cancelled, the rejection reason when rejected, and null otherwise.
+    - b2b-cct sends unreadable events to oms.order-events.dlt.
+defaultContentType: application/json
+servers:
+  local:
+    host: localhost:9092
+    protocol: kafka
+channels:
+  orderEvents:
+    address: oms.order-events
+    messages:
+      orderEvent: { $ref: '#/components/messages/OrderEvent' }
+operations:
+  publishOrderEvents:
+    action: send
+    channel: { $ref: '#/channels/orderEvents' }
+components:
+  messages:
+    OrderEvent:
+      contentType: application/json
+      payload: { $ref: '#/components/schemas/OrderEvent' }
+      examples:
+        - payload:
+            schemaVersion: 1
+            eventId: 0f6f4f4e-2c0a-4c53-9f6f-5d8a3b1c9e21
+            type: ORDER_CANCELLED
+            occurredAt: '2026-12-05T15:06:00Z'
+            orderId: CRT.PE.00000069
+            countryCode: PE
+            storeId: 1
+            userId: 1
+            total: 295.00
+            currency: PEN
+            reason: REQUESTED
+  schemas:
+    OrderEvent:
+      type: object
+      required: [schemaVersion, eventId, type, occurredAt, orderId, countryCode, storeId, userId, total, currency, reason]
+      properties:
+        schemaVersion: { const: 1 }
+        eventId: { type: string, format: uuid }
+        type: { type: string, enum: [ORDER_CREATED, ORDER_CONFIRMED, ORDER_CANCELLED, ORDER_REJECTED] }
+        occurredAt: { type: string, format: date-time }
+        orderId: { type: string, pattern: '^CRT\.[A-Z]{2}\.[0-9]{8}$' }
+        countryCode: { type: string, enum: [PE, CO, AR, MX] }
+        storeId: { type: integer, minimum: 1 }
+        userId: { type: integer, minimum: 1, description: User who created the order }
+        total: { type: [number, 'null'], minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        reason: { type: [string, 'null'], maxLength: 30 }

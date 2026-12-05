@@ -19,6 +19,10 @@ spring:
       schema: oms
   flyway:
     default-schema: oms
+  task:
+    scheduling:
+      pool:
+        size: 2   # a slow Kafka must not delay the expiry task
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
@@ -28,6 +32,9 @@ spring:
 oms:
   topics:
     order-commands: oms.order-commands
+    order-events: oms.order-events
+  events:
+    publish-interval: 1s
   orders:
     confirmation-window: 15m
     command-ttl: 30s              # older commands are ignored: the bff stopped waiting

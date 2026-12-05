@@ -25,6 +25,11 @@ public class TestEnvironment {
     }
 
     @Bean
+    NewTopic events() {
+        return new NewTopic("oms.order-events", 1, (short) 1);
+    }
+
+    @Bean
     NewTopic replies() {
         return new NewTopic("oms.order-replies", 1, (short) 1);
     }

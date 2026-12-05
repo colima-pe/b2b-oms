@@ -29,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -43,6 +44,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.put;
 import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @Tag("component")
 @Import({TestcontainersConfiguration.class, TestEnvironment.class, TestAuth.class})
@@ -125,6 +127,28 @@ class OrderCommandConsumerTest {
         assertThat(send(cancel).path("result").asString()).isEqualTo("ACCEPTED");
         PIM.verify(1, deleteRequestedFor(anyUrl()));
         assertThat(send(confirm(orderId, "295.00")).path("reason").asString()).isEqualTo("INVALID_STATE");
+    }
+
+    @Test
+    void publishesAnEventForEachChange() throws Exception {
+        try (Consumer<Object, Object> events = consumers.createConsumer("test-events-" + UUID.randomUUID(), "events")) {
+            events.subscribe(List.of("oms.order-events"));
+            String orderId = send(create(UUID.randomUUID())).path("orderId").asString();
+            send(confirm(orderId, "295.00"));
+
+            List<String> published = new ArrayList<>();
+            await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+                events.poll(Duration.ofMillis(200)).forEach(record -> {
+                    if (orderId.equals(record.key())) {
+                        published.add((String) record.value());
+                    }
+                });
+                assertThat(published).hasSize(2);
+            });
+            published.forEach(TestContracts::assertMatchesEventContract);
+            assertThat(published).extracting(event -> json.readTree(event).path("type").asString())
+                    .containsExactly("ORDER_CREATED", "ORDER_CONFIRMED");
+        }
     }
 
     @Test
