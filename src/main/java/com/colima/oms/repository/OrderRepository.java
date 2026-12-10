@@ -7,6 +7,7 @@ import com.colima.oms.model.OrderLine;
 import com.colima.oms.model.ProcessedMessage;
 import com.colima.oms.model.Reservation;
 import com.colima.oms.model.enums.CancellationReason;
+import com.colima.oms.model.enums.OrderEventType;
 import com.colima.oms.model.enums.OrderStatus;
 import com.colima.oms.model.enums.Result;
 import com.colima.oms.model.enums.StockAction;
@@ -119,10 +120,10 @@ public class OrderRepository {
 
     // False when the order is no longer PENDING
     public boolean markCreated(String orderId, BigDecimal total, Instant expiresAt, List<Reservation.Line> lines) {
-        boolean updated = jdbc.sql("""
+        boolean updated = jdbc.sql(recording("""
                         UPDATE customer_order SET status = 'CREATED', total = ?, expires_at = ?
                         WHERE order_id = ? AND status = 'PENDING'
-                        """)
+                        """, OrderEventType.ORDER_CREATED, "NULL"))
                 .params(total, Timestamp.from(expiresAt), orderId)
                 .update() == 1;
         if (updated) {
@@ -136,29 +137,29 @@ public class OrderRepository {
     }
 
     public void markRejected(String orderId, String reason, StockAction action) {
-        jdbc.sql("""
+        jdbc.sql(recording("""
                         UPDATE customer_order SET status = 'REJECTED', rejection_reason = ?, stock_action = ?
                         WHERE order_id = ? AND status = 'PENDING'
-                        """)
+                        """, OrderEventType.ORDER_REJECTED, "rejection_reason"))
                 .params(reason, action == null ? null : action.name(), orderId)
                 .update();
     }
 
     public void markConfirmed(String orderId, Instant now) {
-        jdbc.sql("""
+        jdbc.sql(recording("""
                         UPDATE customer_order SET status = 'CONFIRMED', confirmed_at = ?, stock_action = 'COMMIT'
                         WHERE order_id = ?
-                        """)
+                        """, OrderEventType.ORDER_CONFIRMED, "NULL"))
                 .params(Timestamp.from(now), orderId)
                 .update();
     }
 
     public void markCancelled(String orderId, Instant now, CancellationReason reason) {
-        jdbc.sql("""
+        jdbc.sql(recording("""
                         UPDATE customer_order SET status = 'CANCELLED', cancelled_at = ?, cancellation_reason = ?,
                             stock_action = 'RELEASE'
                         WHERE order_id = ? AND status = 'CREATED'
-                        """)
+                        """, OrderEventType.ORDER_CANCELLED, "cancellation_reason"))
                 .params(Timestamp.from(now), reason.name(), orderId)
                 .update();
     }
@@ -173,11 +174,11 @@ public class OrderRepository {
     }
 
     public int cancelExpired(Instant now) {
-        return jdbc.sql("""
+        return jdbc.sql(recording("""
                         UPDATE customer_order SET status = 'CANCELLED', cancelled_at = :now, cancellation_reason = 'EXPIRED',
                             stock_action = 'RELEASE'
                         WHERE status = 'CREATED' AND expires_at <= :now
-                        """)
+                        """, OrderEventType.ORDER_CANCELLED, "cancellation_reason"))
                 .param("now", Timestamp.from(now))
                 .update();
     }
@@ -217,6 +218,15 @@ public class OrderRepository {
         jdbc.sql("UPDATE customer_order SET stock_action = NULL WHERE order_id = ?")
                 .param(orderId)
                 .update();
+    }
+
+    // The change and its event are one statement, so neither can be saved without the other
+    private static String recording(String update, OrderEventType type, String reason) {
+        return """
+                WITH changed AS (%s RETURNING order_id, cancellation_reason, rejection_reason)
+                INSERT INTO outbox_event (order_id, type, reason)
+                SELECT order_id, '%s', %s FROM changed
+                """.formatted(update, type.name(), reason);
     }
 
     private List<OrderLine> findLines(String orderId) {
